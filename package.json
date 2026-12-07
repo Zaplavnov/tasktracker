@@ -1,10 +1,10 @@
 {
-  "name": "tasktracker-mcp",
+  "name": "tasktracker",
   "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Local-first Kanban task tracker with SQLite, a rich React UI and an MCP server for agents.",
+  "description": "Local-first Kanban task tracker with SQLite, a React UI and a calendar.",
   "engines": {
     "node": ">=22.13"
   },
@@ -13,15 +13,12 @@
     "build": "vite build",
     "postinstall": "vite build",
     "start": "node server/index.js",
-    "mcp": "node mcp/index.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "@fastify/static": "^10.1.5",
-    "@modelcontextprotocol/sdk": "^1.32.0",
     "fastify": "^5.12.5",
-    "web-push": "^3.6.7",
-    "zod": "^4.6.5"
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",

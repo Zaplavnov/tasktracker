@@ -8,7 +8,6 @@ import { nextDates, REPEATS } from '../../../shared/repeat.js';
 import { useBoard } from '../store';
 import { DuePicker, dueDay, StartPicker } from './Due';
 import { TagEditor } from './Tags';
-import { ClaimBanner } from './Claim';
 import { EstimatePicker } from './Estimate';
 import { NoteField } from './Note';
 import { PRIORITY, PriorityIcon } from './TaskCard';
@@ -385,7 +384,6 @@ export function TaskSheet() {
     >
       {t && (
         <div key={t.id} className="pb-10">
-          <ClaimBanner task={t} />
           <div className="px-6 pb-2 pt-5">
             <AutoField singleLine value={t.title} onSave={(title) => updateTask(t.id, { title })} className="font-display text-[24px] leading-tight text-fg" placeholder="Task title" />
           </div>

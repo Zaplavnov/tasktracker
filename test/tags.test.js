@@ -79,12 +79,6 @@ test('unused tags disappear; bad names are rejected', () => {
   assert.throws(() => store.updateTask(t.id, { tags: Array.from({ length: 21 }, (_, i) => `t${i}`) }), /At most 20/);
 });
 
-test('changeTags adds and removes without duplicates, ignoring case and #', async () => {
-  const { changeTags } = await import('../shared/tags.js');
-  assert.deepEqual(changeTags(['Design', 'q4'], { add: ['#design', 'Bug'], remove: ['Q4'] }), ['Design', 'Bug']);
-  assert.deepEqual(changeTags([], { add: ['x'], remove: ['x'] }), []);
-});
-
 test('projects have a priority', () => {
   const p = store.createProject({ name: 'Launch', priority: 'high' });
   assert.equal(p.priority, 'high');

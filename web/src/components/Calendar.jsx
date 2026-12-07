@@ -14,8 +14,6 @@ import { DueChip } from './Due';
 import { PriorityIcon } from './TaskCard';
 import { Logo, ThemePicker } from './TopBar';
 import { InstallButton, RemindersButton } from './Reminders';
-import { ChatButton } from './Chat';
-import { AgentInboxButton } from './AgentInbox';
 import { Button, cx, IconButton, Popover, PopoverContent, PopoverTrigger, Tip, useNow } from './ui';
 
 const RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
@@ -323,8 +321,6 @@ export function CalendarPage() {
           <p className="text-[12px] text-muted">Every project · your working hours, meetings and booked time</p>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <AgentInboxButton />
-          <ChatButton />
           <RemindersButton />
           <ThemePicker />
           <InstallButton />

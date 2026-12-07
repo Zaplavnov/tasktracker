@@ -1,4 +1,4 @@
-// Task estimates, shared by the web UI, the chat assistant and the MCP server.
+// Task estimate parsing and formatting.
 // Stored as minutes. Sizes are just friendly names for common amounts, so totals still add up.
 
 export const HOURS_PER_DAY = 8;

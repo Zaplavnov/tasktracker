@@ -7,8 +7,6 @@ import { join } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'tt-calendar-'));
 process.env.TASKTRACKER_DB = join(tmp, 'test.db');
 const store = await import('../server/db.js');
-const actions = await import('../server/actions.js');
-const chat = await import('../server/chat.js');
 const { blockReminders, blockMessage } = await import('../server/reminders.js');
 const cal = await import('../shared/calendar.js');
 after(() => (store.db.close(), rmSync(tmp, { recursive: true, force: true })));
@@ -176,60 +174,6 @@ test('calendar data and a suggested plan from the data layer', () => {
   const all = store.suggestSchedule({ from: MON, to: '2030-01-13', projectId: p.id, now });
   assert.ok(all.bookings.every((x) => x.minutes <= 30));
   store.updateCalendarSettings({ sessionMinutes: 120 });
-});
-
-test('the assistant and agents can book time and plan, with each booking reviewed', () => {
-  const task = store.createTask({ title: 'Prepare demo', priority: 'urgent', estimateMinutes: 180, dueAt: '2099-01-09' });
-  const [item] = actions.preview([{ type: 'create_block', title: 'Dentist', start: '2099-01-07T14:00', end: '2099-01-07T15:00' }]);
-  assert.ok(item.ok, item.summary);
-  assert.equal(item.verb, 'Block time');
-  assert.match(item.summary, /“Dentist” · .* \(1h\)/);
-  assert.equal(actions.preview([{ type: 'create_block', kind: 'off', title: 'Holiday', start: '2099-01-09' }])[0].verb, 'Time off');
-  assert.match(actions.preview([{ type: 'create_block', start: '2099-01-07T14:00', end: '2099-01-07T13:00' }])[0].summary, /end after it starts/);
-
-  // a plan becomes one booking per session, plus notes for what didn't fit
-  const { items, actions: list } = actions.review([{ type: 'schedule_tasks', from: '2099-01-05', to: '2099-01-09', tasks: [task.id] }]);
-  assert.ok(list.every((a) => a.type === 'create_block' && a.task === task.id));
-  assert.equal(items.length, 2, '3h in sessions of at most 2h');
-  assert.ok(items.every((i) => i.ok && i.verb === 'Book time'));
-  const nothing = actions.review([{ type: 'schedule_tasks', from: '2099-01-05', to: '2099-01-09', tasks: [store.createTask({ title: 'No size' }).id] }]);
-  assert.deepEqual(nothing.items.map((i) => [i.ok, i.verb]), [[false, 'Not planned']]);
-  assert.match(nothing.items[0].summary, /No estimate/);
-
-  const { applied } = actions.apply(list);
-  assert.equal(applied.length, 2);
-  assert.ok(applied.every((a) => a.blockId));
-  assert.throws(() => actions.apply(nothing.actions), /No estimate/);
-
-  // move one, and only agents can remove blocks
-  const blockId = applied[0].blockId;
-  const [move] = actions.preview([{ type: 'update_block', block: blockId, start: '2099-01-05T15:00', end: '2099-01-05T16:00' }]);
-  assert.equal(move.verb, 'Move block');
-  assert.match(actions.preview([{ type: 'delete_block', block: blockId }])[0].summary, /isn’t something the assistant can do/);
-  assert.ok(actions.preview([{ type: 'delete_block', block: blockId }], { source: 'agent' })[0].ok);
-  // agents asking first: the request stores the bookings, not the plan
-  const other = store.createTask({ title: 'Tidy inbox', estimateMinutes: 60 });
-  const p = actions.propose({ agent: 'Test', actions: [{ type: 'schedule_tasks', from: '2099-01-12', to: '2099-01-16', tasks: [other.id] }] });
-  assert.deepEqual(p.actions.map((a) => a.type), ['create_block']);
-  // a plan with nothing that fits (here: only after the deadline) isn't a request at all
-  assert.throws(() => actions.propose({ agent: 'Test', actions: [{ type: 'schedule_tasks', from: '2099-01-12', to: '2099-01-16', tasks: [task.id] }] }), /doesn’t fit before its deadline/);
-});
-
-test('the assistant sees free time, blocks and overbooked days', () => {
-  const now = new Date('2031-03-03T08:00'); // a Monday
-  const big = store.createTask({ title: 'Huge job', priority: 'high', estimateMinutes: 1200, dueAt: '2031-03-04' });
-  const meeting = store.createBlock({ title: 'Board meeting', startAt: '2031-03-03T10:00', endAt: '2031-03-03T11:30' });
-  const text = chat.calendarContext({ now });
-  assert.match(text, /Working hours: Mon–Fri 09:00–17:00/);
-  assert.match(text, new RegExp(`\\[block ${meeting.id}\\] 10:00–11:30 Board meeting \\(busy\\)`));
-  assert.match(text, /\(2031-03-03\), today: 6h 30m free of 8h working/);
-  assert.match(text, /Free: 09:00–10:00, 11:30–17:00/);
-  // Tuesday: 20h due (plus anything overdue), but only Monday's and Tuesday's free time to do it in
-  assert.match(text, /\(2031-03-04\): 8h free of 8h working · ~20h of estimated work due · OVERBOOKED: \d+h/);
-  assert.doesNotMatch(text, /\(2031-03-05\).*OVERBOOKED/);
-  assert.match(chat.systemPrompt(text), /schedule_tasks/);
-  store.deleteBlock(meeting.id);
-  store.deleteTask(big.id);
 });
 
 test('calendar blocks remind shortly before they start', () => {

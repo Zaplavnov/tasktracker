@@ -7,7 +7,6 @@ import { join } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'tt-repeat-'));
 process.env.TASKTRACKER_DB = join(tmp, 'test.db');
 const store = await import('../server/db.js');
-const actions = await import('../server/actions.js');
 const { nextDates, parseRepeat } = await import('../shared/repeat.js');
 after(() => (store.db.close(), rmSync(tmp, { recursive: true, force: true })));
 
@@ -73,14 +72,4 @@ test('finishing a repeating task adds the next one; reopening takes it back', ()
   store.updateSubtask(n2.subtasks[0].id, { done: true });
   store.moveTask(t2.id, { columnId: open.id });
   assert.ok(store.getTask(n2.id));
-});
-
-test('chat and agents can set a repeat in plain words', () => {
-  const t = store.createTask({ title: 'Pay rent' });
-  const [item] = actions.preview([{ type: 'update_task', task: t.id, repeat: 'every month' }]);
-  assert.match(item.summary, /repeat every month/);
-  actions.apply([{ type: 'update_task', task: t.id, repeat: 'monthly' }]);
-  assert.equal(store.getTask(t.id).repeat, 'monthly');
-  assert.match(actions.preview([{ type: 'update_task', task: t.id, repeat: 'hourly' }])[0].summary, /isn’t a repeat/);
-  assert.throws(() => store.updateTask(t.id, { repeat: 'sometimes' }), /repeat must be one of/);
 });

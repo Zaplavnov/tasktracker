@@ -30,8 +30,6 @@ import { COLUMN_COLORS } from '../themes';
 import { DueChip } from './Due';
 import { Logo, ThemePicker } from './TopBar';
 import { InstallButton, RemindersButton } from './Reminders';
-import { ChatButton } from './Chat';
-import { AgentInboxButton } from './AgentInbox';
 import { ManageTagsDialog, TagChip, TagEditor, TagList, useTagColor } from './Tags';
 import { PRIORITY, PriorityIcon } from './TaskCard';
 import { HomeTimeline } from './TimelineViews';
@@ -129,8 +127,6 @@ export default function Home() {
             <Button variant="ghost" onClick={() => navigate(CALENDAR_PATH)}>
               <CalendarDays className="size-4" /> <span className="hidden sm:inline">Calendar</span>
             </Button>
-            <AgentInboxButton />
-            <ChatButton />
             <RemindersButton />
             <ThemePicker />
             <InstallButton />

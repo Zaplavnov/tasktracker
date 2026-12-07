@@ -6,7 +6,6 @@ import { Board } from './components/Board';
 import { TopBar } from './components/TopBar';
 import { TaskSheet } from './components/TaskSheet';
 import { ArchiveSheet } from './components/ArchiveSheet';
-import { ChatSheet } from './components/Chat';
 import { BoardTimeline } from './components/TimelineViews';
 import { CalendarPage, CalendarView } from './components/Calendar';
 import { useCalendar } from './calendar';
@@ -47,7 +46,7 @@ export default function App() {
   useEffect(() => {
     const { load } = useBoard.getState();
     let t;
-    // debounce bursts of external changes (e.g. an agent doing several edits)
+    // debounce bursts of external changes
     syncThemeColor();
     return subscribe(
       () => {
@@ -104,7 +103,6 @@ export default function App() {
           <ArchiveSheet open={archiveOpen} onOpenChange={setArchiveOpen} />
         </>
       )}
-      <ChatSheet />
       <Toaster
         position="bottom-center"
         theme={dark ? 'dark' : 'light'}

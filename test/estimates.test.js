@@ -7,7 +7,6 @@ import { join } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'tt-estimates-'));
 process.env.TASKTRACKER_DB = join(tmp, 'test.db');
 const store = await import('../server/db.js');
-const actions = await import('../server/actions.js');
 const est = await import('../shared/estimate.js');
 after(() => (store.db.close(), rmSync(tmp, { recursive: true, force: true })));
 
@@ -54,22 +53,4 @@ test('projects: optional hourly rate and currency, plus work-left totals', () =>
   assert.equal(stats.estimateLeft, 300, 'only open tasks count as work left');
   assert.equal(stats.estimatedOpen, 2);
   assert.equal(stats.tracked, 3600);
-});
-
-test('the assistant and agents can propose estimates and rates', () => {
-  const pid = store.listProjects()[0].id;
-  const t = store.createTask({ projectId: pid, title: 'Plan me' });
-  const items = actions.preview([
-    { type: 'update_task', task: t.id, estimate: 'M' },
-    { type: 'create_task', project: pid, title: 'Sized', estimate: '2h' },
-    { type: 'update_task', task: t.id, estimate: 'forever' },
-    { type: 'update_project', project: pid, hourly_rate: 60, currency: 'GBP' },
-  ]);
-  assert.match(items[0].summary, /estimate → M \(4h\)/);
-  assert.match(items[1].summary, /~2h/);
-  assert.equal(items[2].ok, false);
-  assert.match(items[3].summary, /rate → £60\/h/);
-  actions.apply([{ type: 'update_task', task: t.id, estimate: 'M' }, { type: 'update_project', project: pid, hourly_rate: 60, currency: 'GBP' }]);
-  assert.equal(store.getTask(t.id).estimateMinutes, 240);
-  assert.equal(store.getProject(pid).hourlyRate, 60);
 });

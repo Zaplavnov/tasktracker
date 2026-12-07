@@ -1,4 +1,4 @@
-// Human-friendly deadline labels, shared by the web UI and the MCP server.
+// Human-friendly deadline labels for the task board.
 // Due values are either 'YYYY-MM-DD' (a whole day, local time) or a full ISO datetime.
 
 const DAY = 86400000;

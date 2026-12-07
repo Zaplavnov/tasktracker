@@ -5,8 +5,6 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.js';
 import { startReminders } from './reminders.js';
-import { listModels, speak, streamChat, transcribe } from './chat.js';
-import * as actions from './actions.js';
 
 const PORT = Number(process.env.PORT) || 1717;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -16,16 +14,13 @@ const app = Fastify({ logger: false });
 
 app.setErrorHandler((err, req, reply) => {
   const status = err.status || err.statusCode || 500;
-  // chat errors carry a friendly message for people and a technical detail for this log
-  if (err.kind) {
-    if (err.detail) console.error(`chat ${err.kind}: ${err.detail}`);
-  } else if (status >= 500) console.error(err);
-  reply.code(status).send({ error: err.message, ...(err.kind && { kind: err.kind }) });
+  if (status >= 500) console.error(err);
+  reply.code(status).send({ error: err.message });
 });
 
 // ---------- live updates (SSE) ----------
 // Each browser tab subscribes; writes from this process *and* from other
-// processes (the MCP server) are pushed so the board refreshes instantly.
+// SQLite connections are pushed to keep the board current.
 
 const clients = new Set();
 let lastOrigin = null;
@@ -97,55 +92,6 @@ app.get('/api/push/key', async () => ({ publicKey: reminders.publicKey }));
 app.post('/api/push/subscribe', async (req) => store.savePushSubscription(req.body));
 app.post('/api/push/unsubscribe', async (req) => store.deletePushSubscription(req.body?.endpoint));
 app.post('/api/push/test', async () => reminders.test());
-
-// ---------- AI chat ----------
-
-app.get('/api/settings/llm', async () => store.getLlmSettings());
-app.patch('/api/settings/llm', async (req) => store.updateLlmSettings(req.body));
-app.get('/api/chat/models', async () => ({ models: await listModels() }));
-// voice: recordings arrive as raw audio; replies can be read aloud by the provider
-app.addContentTypeParser(/^audio\//, { parseAs: 'buffer', bodyLimit: 25 * 1024 * 1024 }, (req, body, done) => done(null, body));
-app.post('/api/chat/transcribe', async (req) => transcribe(req.body, req.headers['content-type']));
-app.post('/api/chat/speech', async (req, reply) => {
-  const { audio, contentType } = await speak(req.body?.text);
-  return reply.type(contentType).header('Cache-Control', 'no-store').send(audio);
-});
-
-// changes proposed by the assistant: describe them for approval, then apply the approved ones
-// a suggested plan comes back as the separate bookings it makes, so each can be ticked
-app.post('/api/chat/actions/preview', async (req) => actions.review(req.body?.actions));
-app.post('/api/chat/actions/apply', async (req) => actions.apply(req.body?.actions));
-
-// requests from agents (MCP) waiting for the user, and whether agents must ask first
-app.get('/api/settings/agents', async () => store.getAgentSettings());
-app.patch('/api/settings/agents', async (req) => store.updateAgentSettings(req.body));
-app.get('/api/proposals', async (req) => {
-  const status = req.query.status === 'recent' ? 'recent' : 'pending';
-  const list = store.listProposals({ status, limit: Math.min(Number(req.query.limit) || 50, 200) });
-  return status === 'pending' ? list.map(actions.annotate) : list;
-});
-// the user can always clear an agent's "working on it" marker
-app.delete('/api/tasks/:id/claim', async (req) => store.releaseClaim(id(req)));
-app.post('/api/proposals/:id/apply', async (req) => actions.approve(id(req), req.body?.selected));
-app.post('/api/proposals/:id/dismiss', async (req) => actions.dismiss(id(req)));
-app.post('/api/chat', async (req, reply) => {
-  const { messages, projectId } = req.body || {};
-  // stop the upstream request if the user presses Stop or closes the tab
-  const ac = new AbortController();
-  reply.raw.on('close', () => !reply.raw.writableFinished && ac.abort());
-  await streamChat({
-    messages,
-    projectId: projectId == null ? null : Number(projectId),
-    signal: ac.signal,
-    onStart: () => {
-      reply.hijack();
-      reply.raw.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-    },
-    write: (text) => reply.raw.write(text),
-  });
-  if (reply.sent || reply.raw.headersSent) reply.raw.end();
-  else reply.code(204).send();
-});
 
 app.get('/api/home', async () => ({ projects: store.listProjects(), dueSoon: store.dueSoon({ days: 7, limit: 12 }), tags: store.listTags() }));
 

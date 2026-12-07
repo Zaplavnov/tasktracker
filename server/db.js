@@ -1,4 +1,4 @@
-// Shared data layer for the HTTP API and the MCP server.
+// Data layer for the HTTP API.
 // Uses Node's built-in SQLite (node:sqlite) — no native builds, no setup.
 import { DatabaseSync } from 'node:sqlite';
 import { EventEmitter } from 'node:events';
@@ -10,8 +10,7 @@ import { MAX_ESTIMATE } from '../shared/estimate.js';
 import { nextDates, parseRepeat, REPEATS } from '../shared/repeat.js';
 import { addDays, BLOCK_KINDS, cleanWeek, dayDate, DEFAULT_SESSION, DEFAULT_WEEK, expandBlocks, suggestPlan, weekStart } from '../shared/calendar.js';
 
-// Lives outside the project so the web app and MCP server always share one DB,
-// and so cloud-synced folders (iCloud/Dropbox) never touch a live SQLite file.
+// Keep the live database outside the project and cloud-synced folders.
 export const DB_PATH = process.env.TASKTRACKER_DB || join(homedir(), '.tasktracker', 'tasktracker.db');
 
 export class AppError extends Error {
@@ -101,9 +100,6 @@ function tx(fn) {
     txDepth--;
   }
 }
-
-/** Runs several writes as one all-or-nothing change (used to apply approved AI actions). */
-export const transaction = (fn) => tx(fn);
 
 const now = () => new Date().toISOString();
 const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -296,6 +292,17 @@ function migrate() {
       db.exec('PRAGMA user_version = 11');
     });
   }
+  if (user_version < 12) {
+    // v12: remove settings and data used exclusively by the retired assistant and MCP server.
+    tx(() => {
+      db.exec(`
+        DROP TABLE IF EXISTS claims;
+        DROP TABLE IF EXISTS proposals;
+        DELETE FROM settings WHERE key IN ('llm', 'agents');
+        PRAGMA user_version = 12;
+      `);
+    });
+  }
 }
 
 const DEFAULT_COLUMNS = [
@@ -313,7 +320,6 @@ function seed() {
   const welcome = [
     [ids[0], 'Welcome to your board 👋', 'Click any card to open it. Everything autosaves — there is no Save button.', 'Tip: press N anywhere to add a task, / to search.', 'medium', inDays(0), ['Open this card', 'Tick this subtask', 'Drag the card to another column']],
     [ids[0], 'Try a theme', 'Use the palette icon in the top bar — Paper, Old Money, Nord, Midnight and more.', '', 'low', inDays(2), []],
-    [ids[1], 'Connect your AI agent', 'Run the MCP server so your agent can read and update this board. See the README.', '', 'high', inDays(7), ['Add the MCP server to your agent', 'Ask it: "what is on my board?"']],
     [ids[2], 'Waiting on someone? Park it here', 'Follow-up is for tasks that are blocked or waiting. Rename or remove any column from its ⋯ menu.', '', 'none', null, []],
   ];
   welcome.forEach(([col, title, desc, note, prio, due, subs], i) => {
@@ -355,7 +361,7 @@ function mapSubtask(r) {
   return { id: r.id, taskId: r.task_id, title: r.title, done: !!r.done, position: r.position };
 }
 
-function mapTask(r, subtasks = [], tags = [], claim = null) {
+function mapTask(r, subtasks = [], tags = []) {
   return (
     r && {
       id: r.id,
@@ -379,7 +385,6 @@ function mapTask(r, subtasks = [], tags = [], claim = null) {
       updatedAt: r.updated_at,
       subtasks,
       tags,
-      claim,
     }
   );
 }
@@ -394,8 +399,7 @@ function withSubtasks(rows) {
     byTask.get(s.task_id).push(mapSubtask(s));
   }
   const tags = tagsFor('task_tags', 'task_id', ids);
-  const claims = claimsFor(ids);
-  return rows.map((r) => mapTask(r, byTask.get(r.id) || [], tags.get(r.id) || [], claims.get(r.id) || null));
+  return rows.map((r) => mapTask(r, byTask.get(r.id) || [], tags.get(r.id) || []));
 }
 
 // ---------- validation helpers ----------
@@ -629,7 +633,7 @@ export function getTask(id) {
 }
 
 /**
- * Flexible task listing for the API & MCP.
+ * Flexible task listing for the API.
  * @param {{columnId?: number, query?: string, tag?: string, archived?: boolean|'all', dueWithinDays?: number, overdue?: boolean, limit?: number}} opts
  */
 export function listTasks({ projectId, columnId, query, tag, archived = false, dueWithinDays, overdue, limit = 200 } = {}) {
@@ -731,7 +735,6 @@ export function updateTask(id, patch = {}) {
     if (patch.timeSpent !== undefined) sets.push('time_spent = ?'), vals.push(Math.max(0, Math.round(Number(patch.timeSpent) || 0)));
     if (patch.archived !== undefined) {
       sets.push('archived = ?', 'archived_at = ?'), vals.push(patch.archived ? 1 : 0, patch.archived ? now() : null);
-      if (patch.archived) q('DELETE FROM claims WHERE task_id = ?').run(task.id);
       if (!patch.archived) {
         // restore to the bottom of its column (or the default column if that one is hidden)
         const col = getColumn(task.columnId);
@@ -796,8 +799,6 @@ export function moveTask(id, { columnId, projectId, index } = {}) {
       timer = `, timer_started_at = NULL, time_spent = time_spent + ${Math.max(0, extra)}`;
     }
     q(`UPDATE tasks SET column_id = ?, position = ?, completed_at = ?, updated_at = ?${timer} WHERE id = ?`).run(col.id, pos, completedAt, now(), task.id);
-    // finished work needs no "working on it" marker
-    if (col.isDone) q('DELETE FROM claims WHERE task_id = ?').run(task.id);
     const wasDone = getColumn(task.columnId).isDone;
     if (col.isDone && !wasDone && task.repeat) repeatTask(task, col.projectId);
     if (!col.isDone && wasDone) unrepeatTask(task.id);
@@ -853,15 +854,6 @@ export function deleteTask(id) {
     q('DELETE FROM tasks WHERE id = ?').run(task.id);
     pruneTags();
     return { deleted: task.id };
-  });
-}
-
-export function appendNote(id, text) {
-  return tx(() => {
-    const task = getTask(id);
-    const line = cleanText(text, 'text', { required: true });
-    const note = task.note ? `${task.note.replace(/\s+$/, '')}\n${line}` : line;
-    return updateTask(task.id, { note });
   });
 }
 
@@ -1069,7 +1061,7 @@ export function updateProject(id, patch = {}) {
   });
 }
 
-/** Move a project to `index` among active projects (0-based). The first one is the default for agents. */
+/** Move a project to `index` among active projects (0-based). The first one is the default project. */
 export function moveProject(id, index) {
   return tx(() => {
     const p = getProject(id);
@@ -1396,12 +1388,6 @@ function plannedUpdate(b, patch, { occurrence, scope = 'one' } = {}) {
   return { detach: null, values: cleanBlock({ ...b, ...patch }) };
 }
 
-/** Check an update without writing it; returns the values it would store. */
-export const checkBlockUpdate = (id, patch = {}, opts = {}) => plannedUpdate(getBlock(id), patch, opts).values;
-
-/** Check a new block without writing it; returns the values it would store. */
-export const checkBlock = (input = {}) => cleanBlock(input);
-
 function skipOccurrence(b, day) {
   q('UPDATE blocks SET skips = ?, updated_at = ? WHERE id = ?').run(JSON.stringify([...new Set([...b.skips, day])].sort()), now(), b.id);
 }
@@ -1613,181 +1599,6 @@ export function updateReminderSettings(patch = {}) {
   });
 }
 
-// ---------- AI chat provider (any OpenAI-compatible API) ----------
-
-/** Full config, including the API key. Server-side only. */
-export function getLlmConfig() {
-  return { baseUrl: '', apiKey: '', model: '', sttModel: '', ttsModel: '', ttsVoice: '', ...getSetting('llm', {}) };
-}
-
-/** Safe to send to the browser: the key itself never leaves the server. */
-export function getLlmSettings() {
-  const c = getLlmConfig();
-  return {
-    baseUrl: c.baseUrl,
-    model: c.model,
-    hasKey: !!c.apiKey,
-    keyHint: c.apiKey ? `…${c.apiKey.slice(-4)}` : '',
-    configured: !!(c.baseUrl && c.model),
-    // optional voice models on the same provider; empty means "use the browser's built-in speech"
-    sttModel: c.sttModel,
-    ttsModel: c.ttsModel,
-    ttsVoice: c.ttsVoice,
-  };
-}
-
-/** `apiKey`: omit to keep the saved key, '' to remove it. */
-export function updateLlmSettings(patch = {}) {
-  return tx(() => {
-    const next = getLlmConfig();
-    if (patch.baseUrl !== undefined) {
-      const url = String(patch.baseUrl).trim().replace(/\/+$/, '');
-      if (url && !/^https?:\/\/[^\s/]+/i.test(url)) throw new AppError(400, 'Base URL must start with http:// or https://');
-      next.baseUrl = url;
-    }
-    if (patch.model !== undefined) next.model = cleanText(patch.model, 'model', { max: 200 }).trim();
-    if (patch.apiKey !== undefined) next.apiKey = cleanText(patch.apiKey, 'apiKey', { max: 1000 }).trim();
-    for (const k of ['sttModel', 'ttsModel', 'ttsVoice']) if (patch[k] !== undefined) next[k] = cleanText(patch[k], k, { max: 200 }).trim();
-    setSetting('llm', next);
-    return getLlmSettings();
-  });
-}
-
-// ---------- agents: approval mode and proposals ----------
-
-/** 'ask': agents' changes wait for approval (default). 'auto': they apply straight away. */
-export function getAgentSettings() {
-  return { approval: 'ask', ...getSetting('agents', {}) };
-}
-
-export function updateAgentSettings(patch = {}) {
-  return tx(() => {
-    const next = getAgentSettings();
-    if (patch.approval !== undefined) {
-      if (!['ask', 'auto'].includes(patch.approval)) throw new AppError(400, 'approval must be "ask" or "auto"');
-      next.approval = patch.approval;
-    }
-    setSetting('agents', next);
-    return next;
-  });
-}
-
-const mapProposal = (r) =>
-  r && {
-    id: r.id,
-    agent: r.agent,
-    actions: JSON.parse(r.actions),
-    items: JSON.parse(r.items),
-    status: r.status,
-    result: r.result ? JSON.parse(r.result) : null,
-    session: r.session || null,
-    basis: r.basis ? JSON.parse(r.basis) : null,
-    createdAt: r.created_at,
-    decidedAt: r.decided_at,
-  };
-
-export function createProposal({ agent, actions, items, session = null, basis = null }) {
-  return tx(() => {
-    const id = Number(
-      q('INSERT INTO proposals (agent, actions, items, session, basis) VALUES (?, ?, ?, ?, ?)').run(
-        cleanText(agent || 'An agent', 'agent', { max: 80 }) || 'An agent',
-        JSON.stringify(actions),
-        JSON.stringify(items),
-        session,
-        basis ? JSON.stringify(basis) : null
-      ).lastInsertRowid
-    );
-    return getProposal(id);
-  });
-}
-
-export function getProposal(id) {
-  const p = mapProposal(q('SELECT * FROM proposals WHERE id = ?').get(Number(id)));
-  if (!p) throw new AppError(404, `Request ${id} not found`);
-  return p;
-}
-
-/** Pending requests (oldest first), or recently decided ones (newest first). */
-export function listProposals({ status = 'pending', limit = 50 } = {}) {
-  const rows =
-    status === 'pending'
-      ? q("SELECT * FROM proposals WHERE status = 'pending' ORDER BY id LIMIT ?").all(limit)
-      : q("SELECT * FROM proposals WHERE status != 'pending' ORDER BY decided_at DESC, id DESC LIMIT ?").all(limit);
-  return rows.map(mapProposal);
-}
-
-export function decideProposal(id, { status, result = null }) {
-  return tx(() => {
-    const p = getProposal(id);
-    if (p.status !== 'pending') throw new AppError(409, `This request was already ${p.status}.`);
-    q('UPDATE proposals SET status = ?, result = ?, decided_at = ? WHERE id = ?').run(status, result ? JSON.stringify(result) : null, now(), p.id);
-    return getProposal(p.id);
-  });
-}
-
-// ---------- claims: "an agent is working on this card" ----------
-// A claim is a lease, not a lock: it never blocks anyone, it expires on its own, and it is
-// refreshed whenever the agent touches the card. The MCP server releases its claims when
-// it exits, and finishing or archiving the card releases it too.
-
-export const CLAIM_MINUTES = 30;
-
-const mapClaim = (r) => r && { taskId: r.task_id, agent: r.agent, session: r.session, note: r.note, claimedAt: r.claimed_at, expiresAt: r.expires_at };
-const leaseEnd = (minutes = CLAIM_MINUTES) => new Date(Date.now() + minutes * 60000).toISOString();
-
-/** Active claims for these task ids. (Expired rows are ignored here and cleaned up on the next claim.) */
-function claimsFor(ids) {
-  const out = new Map();
-  if (!ids.length) return out;
-  const rows = q('SELECT * FROM claims WHERE task_id IN (SELECT value FROM json_each(?)) AND expires_at > ?').all(JSON.stringify(ids), now());
-  for (const r of rows) out.set(r.task_id, mapClaim(r));
-  return out;
-}
-
-export function getClaim(taskId) {
-  return mapClaim(q('SELECT * FROM claims WHERE task_id = ? AND expires_at > ?').get(Number(taskId), now())) || null;
-}
-
-/**
- * Mark a task as being worked on. Returns { claim } on success, or { heldBy } when another
- * agent's claim is still active (nothing changes then; claims are advisory).
- */
-export function claimTask(taskId, { agent, session, note = '' }) {
-  return tx(() => {
-    const task = getTask(taskId);
-    if (task.archived) throw new AppError(400, `#${task.id} is archived.`);
-    if (getColumn(task.columnId).isDone) throw new AppError(400, `#${task.id} is already done.`);
-    q('DELETE FROM claims WHERE expires_at <= ?').run(now());
-    const held = getClaim(task.id);
-    if (held && held.session !== session) return { heldBy: held };
-    const stamp = now();
-    q(
-      `INSERT INTO claims (task_id, agent, session, note, claimed_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(task_id) DO UPDATE SET note = excluded.note, expires_at = excluded.expires_at`
-    ).run(task.id, cleanText(agent, 'agent', { max: 80 }) || 'An agent', String(session), cleanText(note, 'note', { max: 200 }), stamp, leaseEnd());
-    return { claim: getClaim(task.id) };
-  });
-}
-
-/** Extend a claim this session holds (called whenever the agent touches the card). */
-export function refreshClaim(taskId, session) {
-  const r = q('UPDATE claims SET expires_at = ? WHERE task_id = ? AND session = ? AND expires_at > ?').run(leaseEnd(), Number(taskId), String(session), now());
-  return r.changes > 0;
-}
-
-/** Release a claim: an agent its own (with `session`), or the user any (without). */
-export function releaseClaim(taskId, { session } = {}) {
-  return tx(() => {
-    const r = session == null ? q('DELETE FROM claims WHERE task_id = ?').run(Number(taskId)) : q('DELETE FROM claims WHERE task_id = ? AND session = ?').run(Number(taskId), String(session));
-    return { released: r.changes > 0 };
-  });
-}
-
-/** Drop every claim of an agent session (when its MCP server exits). */
-export function releaseSession(session) {
-  return q('DELETE FROM claims WHERE session = ?').run(String(session)).changes;
-}
-
 /** VAPID keys for Web Push, created once per install. */
 export function getVapidKeys(generate) {
   let keys = getSetting('vapid', null);
@@ -1834,7 +1645,7 @@ export function markReminderSent(taskId, kind, dueAt) {
   return Number(q('INSERT OR IGNORE INTO reminders_sent (task_id, kind, due_at) VALUES (?, ?, ?)').run(taskId, kind, dueAt).changes) > 0;
 }
 
-/** Changes whenever *another* connection (e.g. the MCP process) commits. */
+/** Changes whenever *another* connection commits. */
 export function dataVersion() {
   return q('PRAGMA data_version').get().data_version;
 }

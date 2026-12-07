@@ -5,7 +5,6 @@ import { Archive, Check, GripVertical, ListChecks, Repeat, StickyNote, Timer, Al
 import { useBoard } from '../store';
 import { DueChip } from './Due';
 import { TagList } from './Tags';
-import { ClaimChip } from './Claim';
 import { EstimateChip } from './Estimate';
 import { cx, Tip } from './ui';
 import { REPEATS } from '../../../shared/repeat.js';
@@ -84,12 +83,6 @@ function CardBody({ task, isDone, overlay }) {
           <Archive className="size-3.5" />
         </button>
       </div>
-
-      {task.claim && (
-        <div className="mt-1.5 pl-6">
-          <ClaimChip claim={task.claim} />
-        </div>
-      )}
 
       {task.tags?.length > 0 && (
         <div className="mt-1.5 pl-6">

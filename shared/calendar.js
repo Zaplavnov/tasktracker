@@ -1,4 +1,4 @@
-// Calendar maths, shared by the web UI, the server, the assistant and the MCP server:
+// Calendar calculations shared by the web UI and server:
 // working hours, time blocks (meetings, booked task time, time off) and their repeats, free
 // time per day, whether the work that's due fits, and a suggested plan that fits tasks into
 // free time. Everything is in this machine's local time. Timed blocks are stored as ISO
