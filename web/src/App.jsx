@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
+import { AssistantWidget } from 'pnp-ai-react';
 import { subscribe } from './api';
 import { useBoard } from './store';
 import { Board } from './components/Board';
@@ -108,6 +109,7 @@ export default function App() {
         theme={dark ? 'dark' : 'light'}
         toastOptions={{ style: { background: 'var(--card)', color: 'var(--text)', border: '1px solid var(--border)', fontFamily: 'var(--font-body)' } }}
       />
+      <AssistantWidget endpoint="/ai/agent" />
     </TipProvider>
   );
 }

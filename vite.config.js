@@ -8,6 +8,6 @@ export default defineConfig({
   build: { outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 800 },
   server: {
     port: 5173,
-    proxy: { '/api': { target: 'http://127.0.0.1:1717' } },
+    proxy: { '/api': { target: 'http://127.0.0.1:1717' }, '/ai': { target: 'http://127.0.0.1:1717' } },
   },
 });
