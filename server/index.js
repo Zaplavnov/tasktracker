@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
+import httpProxy from '@fastify/http-proxy';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -154,6 +155,12 @@ app.post('/api/columns', async (req, reply) => reply.code(201).send(store.create
 app.patch('/api/columns/:id', async (req) => store.updateColumn(id(req), req.body));
 app.post('/api/columns/:id/move', async (req) => store.moveColumn(id(req), Number(req.body?.index)));
 app.delete('/api/columns/:id', async (req) => store.deleteColumn(id(req), { moveTo: req.query.moveTo }));
+
+// ---------- AI assistant ----------
+// The chat widget reaches the assistant runtime through this origin, so the
+// browser sends the user's session along with every request.
+
+await app.register(httpProxy, { upstream: process.env.AI_RUNTIME_URL || 'http://127.0.0.1:8717', prefix: '/ai' });
 
 // ---------- static UI ----------
 
